@@ -1,6 +1,5 @@
 #pragma once
 
-#include "esp_err.h"
 #include "pet_state.h"
 #include "pet_pages.h"
 #include "pet_frames.h"
@@ -8,13 +7,15 @@
 #include "app/screen_power.h"
 #include "lvgl.h"
 
+extern const lv_font_t ui_font;
+
 namespace pet {
 
 class PetUi {
 public:
     static PetUi &instance() noexcept;
 
-    static esp_err_t start_ui();
+    static int start_ui();
 
     // BuildFn / DestroyFn compatible page builders
     static lv_obj_t *build_page_status(lv_obj_t *parent);
@@ -29,7 +30,7 @@ private:
     PetUi() = default;
 
     // Status page widgets
-    lv_obj_t *face_img_          = nullptr;
+    lv_obj_t   *face_img_          = nullptr;
     lv_anim_t face_anim_buf_     = {};
     lv_obj_t *status_label_      = nullptr;
     lv_obj_t *stats_label_       = nullptr;

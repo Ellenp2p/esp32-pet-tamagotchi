@@ -1,14 +1,15 @@
 #include "pet_game_gacha.h"
 #include "pet_state.h"
-#include "esp_log.h"
-#include "esp_random.h"
-#include "nvs_flash.h"
-#include "nvs.h"
+#include "plat/plat.h"
+
+#include <cstdio>
 #include <cstring>
+
+extern const lv_font_t ui_font;
 
 namespace pet {
 
-static const char *TAG __attribute__((unused)) = "gacha";
+static const char *TAG = "gacha";
 
 // ---- static data -----------------------------------------------------------
 
@@ -49,30 +50,24 @@ GachaGame &GachaGame::instance() noexcept
 void GachaGame::album_load()
 {
     if (album_loaded_) return;
-    nvs_handle_t h;
-    if (nvs_open("gacha_album", NVS_READWRITE, &h) != ESP_OK) return;
     size_t sz = sizeof(album_);
-    if (nvs_get_blob(h, "owned", album_, &sz) != ESP_OK) {
+    if (plat::kv_get_blob("gacha_album", "owned", album_, &sz) != plat::KErr::Ok) {
         memset(album_, 0, sizeof(album_));
     }
-    nvs_close(h);
     album_loaded_ = true;
 }
 
 void GachaGame::album_save()
 {
-    nvs_handle_t h;
-    if (nvs_open("gacha_album", NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, "owned", album_, sizeof(album_));
-    nvs_commit(h);
-    nvs_close(h);
+    plat::kv_set_blob("gacha_album", "owned", album_, sizeof(album_));
+    plat::kv_commit("gacha_album");
 }
 
 // ---- pull logic ------------------------------------------------------------
 
 int GachaGame::rarity_pick()
 {
-    int r = esp_random() % 100;
+    int r = plat::random_u32() % 100;
     for (int i = 0; i < kRarities; i++) {
         if (r < kWeights[i]) return i;
     }
@@ -84,13 +79,13 @@ int GachaGame::pull_one()
     auto &self = instance();
     self.album_load();
     int rarity = self.rarity_pick();
-    int idx = esp_random() % kPerRarity;
+    int idx = plat::random_u32() % kPerRarity;
     int slot = rarity * kPerRarity + idx;
     self.album_[slot] = 1;
     self.album_save();
     const CardDef &c = kCards[rarity][idx];
     Pet::instance().add_coins(c.coin_reward);
-    ESP_LOGI(TAG, "Pulled: %s (%s) -> +%d coins", c.name, kRarityName[rarity], c.coin_reward);
+    plat::log_i(TAG, "Pulled: %s (%s) -> +%d coins", c.name, kRarityName[rarity], c.coin_reward);
     return rarity;
 }
 
@@ -110,8 +105,8 @@ void GachaGame::anim_tick()
     if (!ctx_.anim_in_progress) return;
     ctx_.anim_ticks++;
     if (ctx_.anim_ticks < 12) {
-        int r = esp_random() % kRarities;
-        int i = esp_random() % kPerRarity;
+        int r = plat::random_u32() % kRarities;
+        int i = plat::random_u32() % kPerRarity;
         char rname[16];
         snprintf(rname, sizeof(rname), "%s", kRarityName[r]);
         set_card_display(kCards[r][i], rname);
@@ -135,11 +130,11 @@ void GachaGame::on_pull(lv_event_t *e)
     auto &self = instance();
     if (self.ctx_.anim_in_progress) return;
     if (!Pet::instance().spend_coins(kPullCost)) {
-        lv_label_set_text(self.ctx_.info_label, "Need 10 coins");
+        lv_label_set_text(self.ctx_.info_label, "需要10金币");
         return;
     }
     int rarity = self.rarity_pick();
-    int idx = esp_random() % kPerRarity;
+    int idx = plat::random_u32() % kPerRarity;
     int slot = rarity * kPerRarity + idx;
     self.album_[slot] = 1;
     self.album_save();
@@ -153,20 +148,89 @@ void GachaGame::on_pull(lv_event_t *e)
     lv_obj_add_state(self.ctx_.pull_btn, LV_STATE_DISABLED);
 
     char buf[48];
-    snprintf(buf, sizeof(buf), "Pulling...");
+    snprintf(buf, sizeof(buf), "抽取中...");
     lv_label_set_text(self.ctx_.info_label, buf);
+}
+
+void GachaGame::open_album()
+{
+    if (ctx_.album_panel) return;
+    album_load();
+
+    int owned_count = 0;
+    for (int i = 0; i < kAlbumSlots; i++) if (album_[i]) owned_count++;
+
+    lv_obj_t *panel = lv_obj_create(ctx_.root);
+    lv_obj_set_size(panel, 320, 208);
+    lv_obj_set_pos(panel, 0, 0);
+    lv_obj_set_style_bg_color(panel, lv_color_hex(0x101010), 0);
+    lv_obj_set_style_border_width(panel, 0, 0);
+    lv_obj_set_style_pad_all(panel, 0, 0);
+    lv_obj_move_foreground(panel);
+
+    lv_obj_t *title = lv_label_create(panel);
+    lv_obj_set_style_text_font(title, &ui_font, 0);
+    lv_obj_set_style_text_color(title, lv_color_white(), 0);
+    char tbuf[32];
+    snprintf(tbuf, sizeof(tbuf), "图鉴 %d / %d", owned_count, kAlbumSlots);
+    lv_label_set_text(title, tbuf);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 4);
+
+    lv_obj_t *close_btn = lv_button_create(panel);
+    lv_obj_set_size(close_btn, 40, 26);
+    lv_obj_align(close_btn, LV_ALIGN_TOP_RIGHT, -4, 2);
+    lv_obj_set_style_bg_color(close_btn, lv_color_hex(0x37474F), 0);
+    lv_obj_t *close_lbl = lv_label_create(close_btn);
+    lv_label_set_text(close_lbl, "X");
+    lv_obj_center(close_lbl);
+    lv_obj_add_event_cb(close_btn, [](lv_event_t *ev) {
+        (void)ev;
+        instance().close_album();
+    }, LV_EVENT_CLICKED, nullptr);
+
+    // 6 x 5 grid of all card slots; owned = colored + icon, else "?".
+    const int cols = 6;
+    const int cw = 44, ch = 30, gx = 6, gy = 3, x0 = 8, y0 = 34;
+    for (int i = 0; i < kAlbumSlots; i++) {
+        int col = i % cols;
+        int row = i / cols;
+        lv_obj_t *cell = lv_button_create(panel);
+        lv_obj_set_size(cell, cw, ch);
+        lv_obj_set_pos(cell, x0 + col * (cw + gx), y0 + row * (ch + gy));
+        lv_obj_set_style_radius(cell, 6, 0);
+        lv_obj_t *lbl = lv_label_create(cell);
+        lv_obj_set_style_text_font(lbl, &ui_font, 0);
+        lv_obj_set_style_text_color(lbl, lv_color_white(), 0);
+        lv_obj_center(lbl);
+        if (album_[i]) {
+            const CardDef &c = kCards[i / kPerRarity][i % kPerRarity];
+            lv_obj_set_style_bg_color(cell, lv_color_hex(c.color), 0);
+            lv_label_set_text(lbl, c.icon);
+        } else {
+            lv_obj_set_style_bg_color(cell, lv_color_hex(0x2A2A2A), 0);
+            lv_label_set_text(lbl, "?");
+        }
+    }
+
+    ctx_.album_panel = panel;
+}
+
+void GachaGame::close_album()
+{
+    if (!ctx_.album_panel) return;
+    lv_obj_del(ctx_.album_panel);
+    ctx_.album_panel = nullptr;
 }
 
 void GachaGame::on_album(lv_event_t *e)
 {
     (void)e;
     auto &self = instance();
-    self.album_load();
-    int owned_count = 0;
-    for (int i = 0; i < kAlbumSlots; i++) if (self.album_[i]) owned_count++;
-    char buf[64];
-    snprintf(buf, sizeof(buf), "Album: %d / %d collected", owned_count, kAlbumSlots);
-    lv_label_set_text(self.ctx_.info_label, buf);
+    if (self.ctx_.album_panel) {
+        self.close_album();
+    } else {
+        self.open_album();
+    }
 }
 
 // ---- build / destroy -------------------------------------------------------
@@ -184,9 +248,9 @@ lv_obj_t *GachaGame::build(lv_obj_t *parent)
     lv_obj_set_style_pad_all(self.ctx_.root, 0, 0);
 
     lv_obj_t *title = lv_label_create(self.ctx_.root);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(title, &ui_font, 0);
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_label_set_text(title, "Gacha");
+    lv_label_set_text(title, "抽卡机");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 4);
 
     self.ctx_.card_bg = lv_obj_create(self.ctx_.root);
@@ -203,15 +267,15 @@ lv_obj_t *GachaGame::build(lv_obj_t *parent)
     lv_obj_align(self.ctx_.card_icon, LV_ALIGN_TOP_MID, 0, 6);
 
     self.ctx_.card_label = lv_label_create(self.ctx_.card_bg);
-    lv_obj_set_style_text_font(self.ctx_.card_label, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(self.ctx_.card_label, &ui_font, 0);
     lv_obj_set_style_text_color(self.ctx_.card_label, lv_color_white(), 0);
-    lv_label_set_text(self.ctx_.card_label, "Tap PULL");
+    lv_label_set_text(self.ctx_.card_label, "点抽卡");
     lv_obj_align(self.ctx_.card_label, LV_ALIGN_BOTTOM_MID, 0, -6);
 
     self.ctx_.info_label = lv_label_create(self.ctx_.root);
-    lv_obj_set_style_text_font(self.ctx_.info_label, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(self.ctx_.info_label, &ui_font, 0);
     lv_obj_set_style_text_color(self.ctx_.info_label, lv_color_hex(0xFFD54F), 0);
-    lv_label_set_text(self.ctx_.info_label, "10 coins / pull");
+    lv_label_set_text(self.ctx_.info_label, "10金币/抽");
     lv_obj_align(self.ctx_.info_label, LV_ALIGN_TOP_LEFT, 180, 40);
 
     self.ctx_.pull_btn = lv_button_create(self.ctx_.root);
@@ -219,7 +283,8 @@ lv_obj_t *GachaGame::build(lv_obj_t *parent)
     lv_obj_align(self.ctx_.pull_btn, LV_ALIGN_TOP_LEFT, 180, 70);
     lv_obj_set_style_bg_color(self.ctx_.pull_btn, lv_color_hex(0xD32F2F), 0);
     lv_obj_t *pl = lv_label_create(self.ctx_.pull_btn);
-    lv_label_set_text(pl, "PULL\n(10c)");
+    lv_label_set_text(pl, "抽卡\n(10金)");
+    lv_obj_set_style_text_font(pl, &ui_font, 0);
     lv_obj_center(pl);
     lv_obj_add_event_cb(self.ctx_.pull_btn, on_pull, LV_EVENT_CLICKED, nullptr);
 
@@ -228,7 +293,8 @@ lv_obj_t *GachaGame::build(lv_obj_t *parent)
     lv_obj_align(self.ctx_.album_btn, LV_ALIGN_TOP_LEFT, 180, 140);
     lv_obj_set_style_bg_color(self.ctx_.album_btn, lv_color_hex(0x1976D2), 0);
     lv_obj_t *al = lv_label_create(self.ctx_.album_btn);
-    lv_label_set_text(al, "Album");
+    lv_label_set_text(al, "图鉴");
+    lv_obj_set_style_text_font(al, &ui_font, 0);
     lv_obj_center(al);
     lv_obj_add_event_cb(self.ctx_.album_btn, on_album, LV_EVENT_CLICKED, nullptr);
 

@@ -34,3 +34,13 @@ kimi-export-*.md
 # --- Python caches ---
 __pycache__/
 *.pyc
+pc/build/
+
+# --- PC simulator runtime data ---
+esp32_pet_data/
+
+# --- Agent working memory (not project code) ---
+memory/
+MEMORY.md
+
+

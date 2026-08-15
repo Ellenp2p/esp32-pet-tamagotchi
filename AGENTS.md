@@ -95,3 +95,106 @@ lvgl_port_unlock();
 ## Tests
 
 No test framework is set up. No `test/` directory.
+
+## Chinese font generation & usage
+
+The project uses a compiled-in Chinese font (`main/app/ui_font.cpp`) for all Chinese UI text.
+
+### Adding/updating Chinese characters
+
+1. Collect all Chinese characters used in the codebase:
+   ```python
+   python -c "
+   import glob, os
+   chars = set()
+   for ext in ['*.cpp', '*.h']:
+       for f in glob.glob('main/**/' + ext, recursive=True):
+           try:
+               with open(f, 'rb') as fh:
+                   data = fh.read()
+               i = 0
+               while i < len(data):
+                   if data[i] >= 0xE0 and data[i] <= 0xEF and i+2 < len(data):
+                       if data[i+1] >= 0x80 and data[i+1] <= 0xBF and data[i+2] >= 0x80 and data[i+2] <= 0xBF:
+                           try:
+                               c = data[i:i+3].decode('utf-8')
+                               if '\u4e00' <= c <= '\u9fff': chars.add(c)
+                           except: pass
+                   i += 1
+           except: pass
+   with open('/tmp/all_chars.txt','w',encoding='utf-8') as f: f.write(''.join(sorted(chars)))
+   print(len(chars), 'chars')
+   "
+   ```
+
+2. Download the font (思源宋体/Noto Serif CJK SC from Adobe):
+   ```bash
+   python -c "
+   import urllib.request
+   url = 'https://github.com/adobe-fonts/source-han-serif/raw/release/OTF/SimplifiedChinese/SourceHanSerifSC-Bold.otf'
+   data = urllib.request.urlopen(url).read()
+   open('/tmp/font.otf', 'wb').write(data)
+   "
+   ```
+
+3. Regenerate the LVGL font with `lv_font_conv`:
+   ```bash
+   npx lv_font_conv \
+     --font /path/to/SourceHanSerifSC-Bold.otf \
+     --size 16 \
+     --bpp 4 \
+     --no-compress \
+     --format lvgl \
+     --output main/app/ui_font.cpp \
+     --lv-font-name ui_font \
+     --range 0x20-0x7E \
+     $(python -c "
+   chars = open('/tmp/all_chars.txt').read().strip()
+   codepoints = sorted(set(ord(c) for c in chars))
+   # Build --range args...
+   for cp in codepoints: print(f'--range 0x{cp:04X}')
+   ")
+   ```
+
+4. Patch the generated file:
+   ```bash
+   # Fix include path
+   sed -i 's|#include "lvgl/lvgl.h"|#include "lvgl.h"|' main/app/ui_font.cpp
+   # Fix C++ linkage (file is .cpp, needs extern for const)
+   sed -i 's|^const lv_font_t ui_font =|extern const lv_font_t ui_font =|' main/app/ui_font.cpp
+   ```
+
+5. Apply `&ui_font` to labels in the UI code (`pet_ui.cpp`, `pet_pages.cpp`):
+   ```cpp
+   lv_obj_set_style_text_font(label, &ui_font, 0);
+   ```
+
+6. Ensure `extern lv_font_t ui_font;` is declared in any file that uses it.
+
+### Font format constraints
+- Must use `--no-compress` (bitmap_format=0 PLAIN, compatible with Montserrat fonts)
+- Must compile as C (`.c`) or use `extern const` in C++ (`.cpp`)
+- LVGL 9 font loader can load from LittleFS via `lv_binfont_create()` but requires FS_STDIO
+
+## Debugging
+
+Monitor with `--print-filter '*:I'` filters info logs. Key log tags:
+
+| Tag | Purpose |
+|-----|---------|
+| `pet_ui` | UI build, font loading, streak |
+| `storage` | LittleFS mount status, disk usage |
+| `wifi_manager` | Wi-Fi scan/connect/disconnect |
+| `pet_save` | NVS snapshot save/load |
+| `ai_usage` | Kimi/MiniMax API polling |
+
+To check if the Chinese font loaded:
+```
+python idf.py -p COM5 monitor --print-filter '*:I' --disable-auto-color | Select-String "CN font|pet_ui:|storage:"
+```
+
+If font shows as squares (口), check:
+1. `storage: Mounted` log confirms LittleFS is mounted
+2. Character is in the font (regenerate with updated char list)
+3. Font file is compiled with `--no-compress`
+4. File is `.c` or uses `extern const` in `.cpp`

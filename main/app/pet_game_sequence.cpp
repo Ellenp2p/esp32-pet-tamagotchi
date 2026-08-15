@@ -1,11 +1,14 @@
 #include "pet_game_sequence.h"
 #include "pet_state.h"
-#include "esp_log.h"
-#include "esp_random.h"
+#include "plat/plat.h"
+
+#include <cstdio>
+
+extern const lv_font_t ui_font;
 
 namespace pet {
 
-static const char *TAG __attribute__((unused)) = "sequence";
+static const char *TAG = "sequence";
 
 SequenceGame &SequenceGame::instance() noexcept
 {
@@ -16,7 +19,7 @@ SequenceGame &SequenceGame::instance() noexcept
 void SequenceGame::shuffle(int *arr, int n)
 {
     for (int i = n - 1; i > 0; i--) {
-        int j = esp_random() % (i + 1);
+        int j = plat::random_u32() % (i + 1);
         int t = arr[i]; arr[i] = arr[j]; arr[j] = t;
     }
 }
@@ -34,7 +37,7 @@ void SequenceGame::restart_round()
             lv_label_set_text(lv_obj_get_child(ctx_.tiles[i], 0), buf);
         }
     }
-    if (ctx_.info_label) lv_label_set_text(ctx_.info_label, "Tap 1, 2, 3...");
+    if (ctx_.info_label) lv_label_set_text(ctx_.info_label, "按1,2,3...");
 }
 
 void SequenceGame::on_tile_click(lv_event_t *e)
@@ -53,12 +56,12 @@ void SequenceGame::on_tile_click(lv_event_t *e)
         Pet::instance().work_outcome("ha", +10, 0);
         Pet::instance().add_coins(kReward);
         char buf[32];
-        snprintf(buf, sizeof(buf), "Cleared! +%d", kReward);
+        snprintf(buf, sizeof(buf), "完成! +%d", kReward);
         lv_label_set_text(self.ctx_.info_label, buf);
         self.restart_round();
     } else {
         char buf[24];
-        snprintf(buf, sizeof(buf), "Next: %d", self.ctx_.next_expected);
+        snprintf(buf, sizeof(buf), "下一个: %d", self.ctx_.next_expected);
         lv_label_set_text(self.ctx_.info_label, buf);
     }
 }
@@ -76,15 +79,15 @@ lv_obj_t *SequenceGame::build(lv_obj_t *parent)
         lv_obj_set_style_border_width(self.ctx_.root, 0, 0);
 
         lv_obj_t *t = lv_label_create(self.ctx_.root);
-        lv_obj_set_style_text_font(t, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_font(t, &ui_font, 0);
         lv_obj_set_style_text_color(t, lv_color_hex(0x888888), 0);
-        lv_label_set_text(t, "Locked");
+        lv_label_set_text(t, "未解锁");
         lv_obj_align(t, LV_ALIGN_CENTER, 0, -10);
 
         lv_obj_t *h = lv_label_create(self.ctx_.root);
-        lv_obj_set_style_text_font(h, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(h, &ui_font, 0);
         lv_obj_set_style_text_color(h, lv_color_hex(0xBBBBBB), 0);
-        lv_label_set_text(h, "Reach Lv 2 to unlock\nSequence Tap");
+        lv_label_set_text(h, "2级解锁\n顺序点");
         lv_obj_align(h, LV_ALIGN_CENTER, 0, 20);
         return self.ctx_.root;
     }
@@ -96,7 +99,7 @@ lv_obj_t *SequenceGame::build(lv_obj_t *parent)
     lv_obj_set_style_pad_all(self.ctx_.root, 0, 0);
 
     self.ctx_.info_label = lv_label_create(self.ctx_.root);
-    lv_obj_set_style_text_font(self.ctx_.info_label, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(self.ctx_.info_label, &ui_font, 0);
     lv_obj_set_style_text_color(self.ctx_.info_label, lv_color_white(), 0);
     lv_obj_align(self.ctx_.info_label, LV_ALIGN_TOP_MID, 0, 6);
 

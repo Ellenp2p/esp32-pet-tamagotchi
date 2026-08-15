@@ -1,7 +1,6 @@
 #include "pet_idle_events.h"
 #include "pet_state.h"
-#include "esp_log.h"
-#include "esp_random.h"
+#include "plat/plat.h"
 
 namespace pet {
 
@@ -15,7 +14,7 @@ PetIdleEvents &PetIdleEvents::instance() noexcept
 
 void PetIdleEvents::init() noexcept
 {
-    next_event_tick_ = 3 + (esp_random() % 6);
+    next_event_tick_ = 3 + (plat::random_u32() % 6);
     age_at_last_event_ = 0;
 }
 
@@ -27,11 +26,11 @@ void PetIdleEvents::tick(int current_age_ticks) noexcept
     }
     int delta = current_age_ticks - age_at_last_event_;
     if (delta >= next_event_tick_) {
-        int reward = 1 + (esp_random() % 5);
+        int reward = 1 + (plat::random_u32() % 5);
         Pet::instance().add_coins(reward);
-        ESP_LOGI(TAG, "Idle event: pet found %d coins", reward);
+        plat::log_i(TAG, "Idle event: pet found %d coins", reward);
         age_at_last_event_ = current_age_ticks;
-        next_event_tick_ = 3 + (esp_random() % 6);
+        next_event_tick_ = 3 + (plat::random_u32() % 6);
     }
 }
 
