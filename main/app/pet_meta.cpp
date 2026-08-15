@@ -1,9 +1,7 @@
 #include "pet_meta.h"
 #include "pet_state.h"
+#include "plat/plat.h"
 
-#include "nvs_flash.h"
-#include "esp_log.h"
-#include "esp_timer.h"
 #include <ctime>
 
 namespace pet {
@@ -19,18 +17,6 @@ PetMeta &PetMeta::instance() noexcept
     return s;
 }
 
-esp_err_t PetMeta::ensure_open() noexcept
-{
-    if (open_) return ESP_OK;
-    esp_err_t err = nvs_open(kNamespace, NVS_READWRITE, &handle_);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
-        return err;
-    }
-    open_ = true;
-    return ESP_OK;
-}
-
 int PetMeta::today_epoch_day() noexcept
 {
     time_t now = 0;
@@ -44,16 +30,18 @@ int PetMeta::today_epoch_day() noexcept
 int PetMeta::record_open_day_and_reward(int today_epoch_day) noexcept
 {
     if (today_epoch_day <= 0) {
-        ESP_LOGW(TAG, "Skipping streak check: time not set (NTP?)");
+        plat::log_w(TAG, "Skipping streak check: time not set (NTP?)");
         return 0;
     }
-    esp_err_t err = ensure_open();
-    if (err != ESP_OK) return 0;
 
     int32_t streak = 0;
     int32_t last_open = 0;
-    nvs_get_i32(handle_, kKeyStreak, &streak);
-    nvs_get_i32(handle_, kKeyLastOpenDay, &last_open);
+    if (plat::kv_get_i32(kNamespace, kKeyStreak, &streak) != plat::KErr::Ok) {
+        streak = 0;
+    }
+    if (plat::kv_get_i32(kNamespace, kKeyLastOpenDay, &last_open) != plat::KErr::Ok) {
+        last_open = 0;
+    }
 
     int new_streak = 0;
     int reward = 0;
@@ -61,7 +49,7 @@ int PetMeta::record_open_day_and_reward(int today_epoch_day) noexcept
         new_streak = 1;
         reward = 10;
     } else if (today_epoch_day == last_open) {
-        ESP_LOGI(TAG, "Streak unchanged (same day, streak=%d)", streak);
+        plat::log_i(TAG, "Streak unchanged (same day, streak=%d)", (int)streak);
         return streak;
     } else if (today_epoch_day == last_open + 1) {
         new_streak = streak + 1;
@@ -72,24 +60,20 @@ int PetMeta::record_open_day_and_reward(int today_epoch_day) noexcept
     }
 
     Pet::instance().add_coins(reward);
-    nvs_set_i32(handle_, kKeyStreak, new_streak);
-    nvs_set_i32(handle_, kKeyLastOpenDay, today_epoch_day);
-    nvs_commit(handle_);
+    plat::kv_set_i32(kNamespace, kKeyStreak, new_streak);
+    plat::kv_set_i32(kNamespace, kKeyLastOpenDay, today_epoch_day);
+    plat::kv_commit(kNamespace);
     Pet::instance().record_open_day(today_epoch_day);
-    ESP_LOGI(TAG, "Streak updated: streak %d -> %d, +%d coins",
-             streak, new_streak, reward);
+    plat::log_i(TAG, "Streak updated: streak %d -> %d, +%d coins",
+                (int)streak, new_streak, reward);
     return new_streak;
 }
 
 void PetMeta::clear() noexcept
 {
-    if (!open_) {
-        esp_err_t err = ensure_open();
-        if (err != ESP_OK) return;
-    }
-    nvs_erase_key(handle_, kKeyStreak);
-    nvs_erase_key(handle_, kKeyLastOpenDay);
-    nvs_commit(handle_);
+    plat::kv_erase(kNamespace, kKeyStreak);
+    plat::kv_erase(kNamespace, kKeyLastOpenDay);
+    plat::kv_commit(kNamespace);
 }
 
 } // namespace pet

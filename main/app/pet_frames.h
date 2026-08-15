@@ -94727,12 +94727,12 @@ static const lv_image_dsc_t * pet_sick_frames[9] = {
 };
 
 static const lv_image_dsc_t * const * pet_anim_frames[PET_ANIM_COUNT] = {
-    [PET_ANIM_IDLE] = pet_idle_frames,
-    [PET_ANIM_HAPPY] = pet_happy_frames,
-    [PET_ANIM_EATING] = pet_eating_frames,
-    [PET_ANIM_SLEEPING] = pet_sleeping_frames,
-    [PET_ANIM_PLAYING] = pet_playing_frames,
-    [PET_ANIM_SICK] = pet_sick_frames,
+    pet_idle_frames,
+    pet_happy_frames,
+    pet_eating_frames,
+    pet_sleeping_frames,
+    pet_playing_frames,
+    pet_sick_frames,
 };
 
 #ifdef __cplusplus

@@ -36,6 +36,7 @@ private:
         lv_obj_t *info_label = nullptr;
         lv_obj_t *pull_btn   = nullptr;
         lv_obj_t *album_btn  = nullptr;
+        lv_obj_t *album_panel = nullptr;
         lv_timer_t *anim_timer  = nullptr;
         int anim_ticks       = 0;
         int anim_last_rarity = 0;
@@ -57,6 +58,8 @@ private:
     int  rarity_pick();
     void set_card_display(const CardDef &c, const char *rarity);
     void anim_tick();
+    void open_album();
+    void close_album();
     static void on_anim_timer(lv_timer_t *t);
     static void on_pull(lv_event_t *e);
     static void on_album(lv_event_t *e);

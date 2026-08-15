@@ -1,10 +1,9 @@
 #include "pet_state.h"
-#include "esp_log.h"
-#include "esp_random.h"
+#include "plat/plat.h"
 
 namespace pet {
 
-static const char *TAG __attribute__((unused)) = "pet_state";
+static const char *TAG = "pet_state";
 
 // One level-up every 30 decay ticks = 30 * 120s = 60 minutes of game time.
 // Tunable.
@@ -36,12 +35,12 @@ static constexpr int kLowStatTicksForTombstone = 50;
 const char *life_stage_name(LifeStage s)
 {
     switch (s) {
-        case LifeStage::Egg:       return "Egg";
-        case LifeStage::Baby:      return "Baby";
-        case LifeStage::Child:     return "Child";
-        case LifeStage::Teen:      return "Teen";
-        case LifeStage::Adult:     return "Adult";
-        case LifeStage::Tombstone: return "Tombstone";
+        case LifeStage::Egg:       return "蛋";
+        case LifeStage::Baby:      return "婴儿";
+        case LifeStage::Child:     return "幼年";
+        case LifeStage::Teen:      return "少年";
+        case LifeStage::Adult:     return "成年";
+        case LifeStage::Tombstone: return "墓碑";
         case LifeStage::Count:     return "?";
     }
     return "?";
@@ -56,7 +55,7 @@ static LifeStage stage_for_age_ticks(int age_ticks)
     return LifeStage::Adult;
 }
 
-static inline bool p50() { return (esp_random() & 1) == 0; }
+static inline bool p50() { return (plat::random_u32() & 1) == 0; }
 
 Pet &Pet::instance()
 {
@@ -66,15 +65,15 @@ Pet &Pet::instance()
 
 void Pet::init()
 {
-    last_update_tick_ = xTaskGetTickCount();
+    last_update_ms_ = plat::millis();
     stage_ = LifeStage::Egg;
     stage_entered_tick_ = 0;
     just_changed_stage_ = false;
     low_stats_ticks_ = 0;
     streak_ = 0;
-    ESP_LOGI(TAG, "Pet initialized: F=%d Ha=%d E=%d He=%d coins=%d stage=%s",
-             fullness_, happiness_, energy_, health_, coins_,
-             life_stage_name(stage_));
+    plat::log_i(TAG, "Pet initialized: F=%d Ha=%d E=%d He=%d coins=%d stage=%s",
+                fullness_, happiness_, energy_, health_, coins_,
+                life_stage_name(stage_));
 }
 
 int Pet::clamp(int value) const
@@ -90,7 +89,7 @@ void Pet::recompute_level()
     if (new_level != level_) {
         level_ = new_level;
         dirty_ = true;
-        ESP_LOGI(TAG, "Level up! Lv %d", level_);
+        plat::log_i(TAG, "Level up! Lv %d", level_);
     }
 }
 
@@ -125,8 +124,8 @@ void Pet::recompute_stage()
         stage_entered_tick_ = age_ticks_;
         just_changed_stage_ = true;
         dirty_ = true;
-        ESP_LOGW(TAG, "Stage changed to %s (age_ticks=%d)",
-                 life_stage_name(stage_), age_ticks_);
+        plat::log_w(TAG, "Stage changed to %s (age_ticks=%d)",
+                    life_stage_name(stage_), age_ticks_);
     }
 }
 
@@ -150,7 +149,7 @@ void Pet::feed()
     energy_    = clamp(energy_ + 5);
     happiness_ = clamp(happiness_ + 5);
     dirty_ = true;
-    ESP_LOGI(TAG, "Fed pet");
+    plat::log_i(TAG, "Fed pet");
 }
 
 void Pet::feed_with_amount(int amount)
@@ -159,7 +158,7 @@ void Pet::feed_with_amount(int amount)
     fullness_  = clamp(fullness_ + amount);
     happiness_ = clamp(happiness_ + 2);
     dirty_ = true;
-    ESP_LOGI(TAG, "Ate snack (+%d fullness)", amount);
+    plat::log_i(TAG, "Ate snack (+%d fullness)", amount);
 }
 
 void Pet::drink_energy(int amount)
@@ -168,7 +167,7 @@ void Pet::drink_energy(int amount)
     energy_ = clamp(energy_ + amount);
     happiness_ = clamp(happiness_ + 1);
     dirty_ = true;
-    ESP_LOGI(TAG, "Drank energy (+%d)", amount);
+    plat::log_i(TAG, "Drank energy (+%d)", amount);
 }
 
 void Pet::take_medicine(int amount)
@@ -177,7 +176,7 @@ void Pet::take_medicine(int amount)
     health_ = clamp(health_ + amount);
     fullness_ = clamp(fullness_ - 2);  // medicine is bitter
     dirty_ = true;
-    ESP_LOGI(TAG, "Took medicine (+%d health, -2 fullness)", amount);
+    plat::log_i(TAG, "Took medicine (+%d health, -2 fullness)", amount);
 }
 
 void Pet::play()
@@ -191,14 +190,14 @@ void Pet::play()
     happiness_ = clamp(happiness_ + 20);
     health_    = clamp(health_ + 2);
     dirty_ = true;
-    ESP_LOGI(TAG, "Played with pet");
+    plat::log_i(TAG, "Played with pet");
 }
 
 void Pet::sleep()
 {
     sleeping_ = true;
     dirty_ = true;
-    ESP_LOGI(TAG, "Pet sleeping");
+    plat::log_i(TAG, "Pet sleeping");
 }
 
 void Pet::wake_up()
@@ -206,7 +205,7 @@ void Pet::wake_up()
     sleeping_ = false;
     happiness_ = clamp(happiness_ - 5);
     dirty_ = true;
-    ESP_LOGI(TAG, "Pet woke up");
+    plat::log_i(TAG, "Pet woke up");
 }
 
 void Pet::pet()
@@ -214,7 +213,7 @@ void Pet::pet()
     happiness_ = clamp(happiness_ + 10);
     health_    = clamp(health_ + 2);
     dirty_ = true;
-    ESP_LOGI(TAG, "Pet petted");
+    plat::log_i(TAG, "Pet petted");
 }
 
 // v0.6: one-shot work outcome used by the 3 mini-games. The caller passes
@@ -239,8 +238,8 @@ void Pet::work_outcome(const char *stat_key, int amount, int coin_delta)
         dirty_ = true;
     }
     dirty_ = true;  // always mark dirty if anything happened
-    ESP_LOGI(TAG, "Work outcome: stat=%s amt=%d coins=%+d",
-             stat_key ? stat_key : "", amount, coin_delta);
+    plat::log_i(TAG, "Work outcome: stat=%s amt=%d coins=%+d",
+                stat_key ? stat_key : "", amount, coin_delta);
 }
 
 void Pet::add_coins(int delta)
@@ -249,7 +248,7 @@ void Pet::add_coins(int delta)
     coins_ += delta;
     if (coins_ < 0) coins_ = 0;  // floor at zero
     dirty_ = true;
-    ESP_LOGI(TAG, "Coins %+d -> %d", delta, coins_);
+    plat::log_i(TAG, "Coins %+d -> %d", delta, coins_);
 }
 
 bool Pet::spend_coins(int amount)
@@ -258,7 +257,7 @@ bool Pet::spend_coins(int amount)
     if (coins_ < amount) return false;
     coins_ -= amount;
     dirty_ = true;
-    ESP_LOGI(TAG, "Spent %d coins -> %d", amount, coins_);
+    plat::log_i(TAG, "Spent %d coins -> %d", amount, coins_);
     return true;
 }
 
@@ -281,7 +280,7 @@ void Pet::revive_from_tombstone()
     low_stats_ticks_ = 0;
     just_changed_stage_ = true;
     dirty_ = true;
-    ESP_LOGW(TAG, "Tombstone revived → Egg");
+    plat::log_w(TAG, "Tombstone revived → Egg");
 }
 
 void Pet::record_open_day(int today_epoch_day)
@@ -305,8 +304,8 @@ void Pet::record_open_day(int today_epoch_day)
     }
     last_open_day_ = today_epoch_day;
     dirty_ = true;
-    ESP_LOGI(TAG, "Daily streak updated: today=%d last=%d streak=%d",
-             today_epoch_day, last_open_day_, streak_);
+    plat::log_i(TAG, "Daily streak updated: today=%d last=%d streak=%d",
+                today_epoch_day, last_open_day_, streak_);
 }
 
 void Pet::decay_tick()
@@ -342,8 +341,8 @@ void Pet::decay_tick()
 
 void Pet::update()
 {
-    TickType_t now = xTaskGetTickCount();
-    uint32_t elapsed_ms = (now - last_update_tick_) * portTICK_PERIOD_MS;
+    uint64_t now = plat::millis();
+    uint64_t elapsed_ms = (now >= last_update_ms_) ? (now - last_update_ms_) : 0;
 
     // Decay every 2 minutes. With 50% skip this yields ~5–7 hour survival
     // from full stats; see the pacing block at the top of this file.
@@ -351,7 +350,7 @@ void Pet::update()
     while (elapsed_ms >= TICK_MS) {
         decay_tick();
         elapsed_ms -= TICK_MS;
-        last_update_tick_ += pdMS_TO_TICKS(TICK_MS);
+        last_update_ms_ += TICK_MS;
     }
 }
 

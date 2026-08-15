@@ -1,10 +1,12 @@
 #include "pet_pages.h"
-#include "esp_log.h"
+#include "plat/plat.h"
+
+extern const lv_font_t ui_font;
 
 namespace pet {
 
 static const char *TAG = "pet_pages";
-static const char *kTabLabels[] = {"Status", "Games", "Shop", "Settings", "AI"};
+static const char *kTabLabels[] = {"状态", "游戏", "商店", "设置", "AI"};
 
 static void style_active_tab(lv_obj_t *tab, bool active)
 {
@@ -61,6 +63,7 @@ void PetPages::build_tabs(lv_obj_t *screen) noexcept
 
         lv_obj_t *label = lv_label_create(btn);
         lv_label_set_text(label, kTabLabels[i]);
+        lv_obj_set_style_text_font(label, &ui_font, 0);
         lv_obj_center(label);
         tabs_[i] = btn;
     }
@@ -79,7 +82,7 @@ void PetPages::switch_page(Page page) noexcept
     int idx = (int)page;
     if (idx < 0 || idx >= (int)Page::Count) return;
     if (!handlers_[idx].build) {
-        ESP_LOGW(TAG, "Page %d has no build handler", idx);
+        plat::log_w(TAG, "Page %d has no build handler", idx);
         return;
     }
 
@@ -97,7 +100,7 @@ void PetPages::switch_page(Page page) noexcept
     current_ = page;
     handlers_[idx].root = handlers_[idx].build(content_);
     highlight_tab(page);
-    ESP_LOGI(TAG, "Switched to page %d", idx);
+    plat::log_i(TAG, "Switched to page %d", idx);
 }
 
 } // namespace pet

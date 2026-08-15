@@ -1,20 +1,37 @@
 #include "pet_ai_usage.h"
 #include "pet_pages.h"
-#include "wifi_manager.h"
-#include "util/HttpClient.h"
+#include "app/wifi_manager.h"
+#include "app/util/HttpClient.h"
 #include "util/clock_util.h"
 
 #include "cJSON.h"
-#include "esp_log.h"
-#include "esp_timer.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "util/NvsHandle.h"
+#include "plat/plat.h"
 
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
 #include <mutex>
+
+// On the ESP32 build these come from sdkconfig.h (forced include). On
+// desktop there is no sdkconfig.h, so default them to empty → the AI
+// Usage tab stays hidden.
+#ifndef CONFIG_PET_AI_USAGE_KIMI_KEY
+#define CONFIG_PET_AI_USAGE_KIMI_KEY ""
+#endif
+#ifndef CONFIG_PET_AI_USAGE_MINIMAX_KEY
+#define CONFIG_PET_AI_USAGE_MINIMAX_KEY ""
+#endif
+
+#if defined(_MSC_VER)
+// MSVC has gmtime_s instead of POSIX gmtime_r.
+static struct tm *gmtime_portable(const time_t *t, struct tm *out)
+{
+    gmtime_s(out, t);
+    return out;
+}
+#define gmtime_r(t, out) gmtime_portable((t), (out))
+#endif
 
 namespace pet {
 namespace ai_usage {
@@ -31,10 +48,6 @@ using clock_util::format_epoch_ms_utc_to_cn;
 static constexpr int POLL_PERIOD_MS    = 5 * 60 * 1000;
 static constexpr int RX_BUF           = 2048;
 static constexpr int TASK_STACK_BYTES = 12288;
-
-// State has migrated into AiUsageWorker (Phase 2a). The static state
-// that lived here historically is now thread_local through the worker
-// singleton. These legacy symbol names are removed in Phase 2b.
 
 // ---------- key resolution: Kconfig then NVS escape hatch ---------------
 // Kconfig wins because that's what the user fills via menuconfig; the NVS
@@ -53,12 +66,11 @@ bool AiUsageWorker::enabled() noexcept
     bool kc_minimax = has_key(CONFIG_PET_AI_USAGE_MINIMAX_KEY);
     // NVS escape hatch (filled at runtime, e.g. by an OTA script).
     if (!kc_kimi || !kc_minimax) {
-        NvsHandle h(kNsSecrets, NVS_READONLY);
         size_t sz = sizeof(kimi_key_);
-        if (h.get_str(kKeyKimi, kimi_key_, &sz) != ESP_OK)
+        if (plat::kv_get_str(kNsSecrets, kKeyKimi, kimi_key_, &sz) != plat::KErr::Ok)
             kimi_key_[0] = 0;
         sz = sizeof(minimax_key_);
-        if (h.get_str(kKeyMinimax, minimax_key_, &sz) != ESP_OK)
+        if (plat::kv_get_str(kNsSecrets, kKeyMinimax, minimax_key_, &sz) != plat::KErr::Ok)
             minimax_key_[0] = 0;
     }
     bool nv_kimi    = has_key(kimi_key_);
@@ -94,12 +106,12 @@ static int64_t cjson_str_to_i64(const cJSON *v)
 void AiUsageWorker::poll_kimi(AiUsageWorker &w, Snapshot *s)
 {
     char body[RX_BUF];
-    ESP_LOGI(TAG, "kimi: GET /usages");
+    plat::log_i(TAG, "kimi: GET /usages");
     auto resp = w.http_.fetch("https://api.kimi.com/coding/v1/usages",
                               effective_kimi_key(w), body, sizeof(body));
     if (!resp.ok()) {
-        ESP_LOGE(TAG, "kimi: http err=%s status=%d",
-                 esp_err_to_name(resp.err), resp.status);
+        plat::log_e(TAG, "kimi: http err=%s status=%d",
+                    esp_err_to_name(resp.err), resp.status);
         s->kimi.any_ok = false;
         s->kimi.weekly.ok = false;
         s->kimi.five_hours.ok = false;
@@ -107,10 +119,10 @@ void AiUsageWorker::poll_kimi(AiUsageWorker &w, Snapshot *s)
                  resp.err == ESP_OK ? "status" : esp_err_to_name(resp.err));
         return;
     }
-    ESP_LOGI(TAG, "kimi: body %d bytes", (int)strlen(body));
+    plat::log_i(TAG, "kimi: body %d bytes", (int)strlen(body));
     cJSON *root = cJSON_Parse(body);
     if (!root) {
-        ESP_LOGE(TAG, "kimi: cjson parse fail");
+        plat::log_e(TAG, "kimi: cjson parse fail");
         s->kimi.any_ok = false;
         snprintf(s->kimi.err, sizeof(s->kimi.err), "json parse fail");
         return;
@@ -169,18 +181,18 @@ void AiUsageWorker::poll_kimi(AiUsageWorker &w, Snapshot *s)
         }
     }
     s->kimi.any_ok = (s->kimi.weekly.ok || s->kimi.five_hours.ok);
-    ESP_LOGI(TAG, "kimi: week ok=%d (used=%lld limit=%lld rem=%lld pct=%d) "
-                  "reset=%s, 5h ok=%d (used=%lld limit=%lld rem=%lld pct=%d) "
-                  "reset=%s, any_ok=%d",
-             s->kimi.weekly.ok,
-             (long long)s->kimi.weekly.used, (long long)s->kimi.weekly.limit,
-             (long long)s->kimi.weekly.remaining, s->kimi.weekly.used_pct,
-             s->kimi.weekly.reset_human,
-             s->kimi.five_hours.ok,
-             (long long)s->kimi.five_hours.used, (long long)s->kimi.five_hours.limit,
-             (long long)s->kimi.five_hours.remaining, s->kimi.five_hours.used_pct,
-             s->kimi.five_hours.reset_human,
-             s->kimi.any_ok);
+    plat::log_i(TAG, "kimi: week ok=%d (used=%lld limit=%lld rem=%lld pct=%d) "
+                     "reset=%s, 5h ok=%d (used=%lld limit=%lld rem=%lld pct=%d) "
+                     "reset=%s, any_ok=%d",
+                s->kimi.weekly.ok,
+                (long long)s->kimi.weekly.used, (long long)s->kimi.weekly.limit,
+                (long long)s->kimi.weekly.remaining, s->kimi.weekly.used_pct,
+                s->kimi.weekly.reset_human,
+                s->kimi.five_hours.ok,
+                (long long)s->kimi.five_hours.used, (long long)s->kimi.five_hours.limit,
+                (long long)s->kimi.five_hours.remaining, s->kimi.five_hours.used_pct,
+                s->kimi.five_hours.reset_human,
+                s->kimi.any_ok);
     if (!s->kimi.any_ok && s->kimi.err[0] == 0) {
         snprintf(s->kimi.err, sizeof(s->kimi.err), "no data");
     }
@@ -241,7 +253,7 @@ static void fill_minimax(MiniMaxUsage *m, cJSON *it)
 void AiUsageWorker::poll_minimax(AiUsageWorker &w, Snapshot *s)
 {
     char body[RX_BUF];
-    ESP_LOGI(TAG, "minimax: GET /token_plan/remains");
+    plat::log_i(TAG, "minimax: GET /token_plan/remains");
     auto resp = w.http_.fetch("https://www.minimaxi.com/v1/token_plan/remains",
                               effective_minimax_key(w), body, sizeof(body));
     if (!resp.ok()) {
@@ -268,8 +280,8 @@ void AiUsageWorker::poll_minimax(AiUsageWorker &w, Snapshot *s)
         cJSON *it;
         cJSON_ArrayForEach(it, arr) {
             cJSON *nm = cJSON_GetObjectItemCaseSensitive(it, "model_name");
-            ESP_LOGI(TAG, "minimax: model_remains[%d] name=%s",
-                     arr_size--, nm && cJSON_IsString(nm) ? nm->valuestring : "?");
+            plat::log_i(TAG, "minimax: model_remains[%d] name=%s",
+                        arr_size--, nm && cJSON_IsString(nm) ? nm->valuestring : "?");
             if (!cJSON_IsString(nm) || !nm->valuestring) continue;
             if (strcmp(nm->valuestring, "general") != 0) continue;
             fill_minimax(&s->minimax, it);
@@ -277,10 +289,10 @@ void AiUsageWorker::poll_minimax(AiUsageWorker &w, Snapshot *s)
         }
     }
     s->minimax.any_ok = (s->minimax.weekly.ok || s->minimax.five_hours.ok);
-    ESP_LOGI(TAG, "minimax: week ok=%d pct=%d reset=%s, 5h ok=%d pct=%d reset=%s, any_ok=%d",
-             s->minimax.weekly.ok, s->minimax.weekly.used_pct, s->minimax.weekly.reset_human,
-             s->minimax.five_hours.ok, s->minimax.five_hours.used_pct, s->minimax.five_hours.reset_human,
-             s->minimax.any_ok);
+    plat::log_i(TAG, "minimax: week ok=%d pct=%d reset=%s, 5h ok=%d pct=%d reset=%s, any_ok=%d",
+                s->minimax.weekly.ok, s->minimax.weekly.used_pct, s->minimax.weekly.reset_human,
+                s->minimax.five_hours.ok, s->minimax.five_hours.used_pct, s->minimax.five_hours.reset_human,
+                s->minimax.any_ok);
     if (!s->minimax.any_ok && s->minimax.err[0] == 0) {
         snprintf(s->minimax.err, sizeof(s->minimax.err), "no data");
     }
@@ -309,7 +321,7 @@ void AiUsageWorker::do_poll_locked(AiUsageWorker &w, Snapshot *s)
         s->minimax.five_hours.ok = false;
         snprintf(s->minimax.err, sizeof(s->minimax.err), "%s", msg);
         s->refreshing = false;
-        s->last_success_ms = esp_timer_get_time() / 1000;
+        s->last_success_ms = plat::millis();
         return;
     }
     const char *kk = effective_kimi_key(w);
@@ -331,7 +343,7 @@ void AiUsageWorker::do_poll_locked(AiUsageWorker &w, Snapshot *s)
         snprintf(s->minimax.err, sizeof(s->minimax.err), "no key");
     }
     s->refreshing = false;
-    s->last_success_ms = esp_timer_get_time() / 1000;
+    s->last_success_ms = plat::millis();
 }
 
 // v0.6.7 fix: ai_task is created at boot, before Wi-Fi has finished
@@ -341,60 +353,54 @@ void AiUsageWorker::do_poll_locked(AiUsageWorker &w, Snapshot *s)
 // up, and on every poll skip when down (the 5-minute timer keeps
 // ticking so we recover automatically).
 //
-// request_refresh() from the UI wakes the worker via a FreeRTOS task
-// notification; the worker waits for either the notification or the
-// next 5-minute tick.
+// request_refresh() from the UI sets a flag; the worker polls the flag
+// every 250 ms so a manual Refresh responds quickly.
 void AiUsageWorker::task_loop()
 {
-    int64_t period_us = (int64_t)POLL_PERIOD_MS * 1000;
-    task_ = xTaskGetCurrentTaskHandle();
     for (int waited_s = 0; waited_s < 30 && !wifi_is_up(); waited_s++) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
-        ESP_LOGI(TAG, "waiting for Wi-Fi (%ds)", waited_s + 1);
+        plat::sleep_ms(1000);
+        plat::log_i(TAG, "waiting for Wi-Fi (%ds)", waited_s + 1);
     }
     while (true) {
-        int64_t t0 = esp_timer_get_time();
+        uint64_t t0 = plat::millis();
         {
             std::lock_guard<std::mutex> lk(mtx_);
             do_poll_locked(*this, &snap_);
         }
-        int64_t elapsed = esp_timer_get_time() - t0;
-        int64_t sleep_us = period_us - elapsed;
-        if (sleep_us < 0) sleep_us = period_us;
-        // Sleep until the next periodic tick OR an explicit refresh
-        // notification from the UI (whichever comes first). Cap the
-        // block at 60 s so we re-check WiFi state often enough.
-        uint32_t block_ms = (uint32_t)(sleep_us / 1000);
+        uint64_t elapsed = plat::millis() - t0;
+        int64_t sleep_ms_v = (int64_t)POLL_PERIOD_MS - (int64_t)elapsed;
+        if (sleep_ms_v < 0) sleep_ms_v = POLL_PERIOD_MS;
+        uint32_t block_ms = (uint32_t)sleep_ms_v;
         if (block_ms > 60000) block_ms = 60000;
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(block_ms));
+        uint32_t waited = 0;
+        while (waited < block_ms) {
+            plat::sleep_ms(250);
+            waited += 250;
+            if (refresh_requested_.exchange(false)) break;
+        }
     }
 }
 
 void AiUsageWorker::task_trampoline(void *arg)
 {
     static_cast<AiUsageWorker *>(arg)->task_loop();
-    vTaskDelete(nullptr);
 }
 
 void AiUsageWorker::request_refresh() noexcept
 {
-    if (task_) {
-        xTaskNotifyGive(task_);
-    }
+    refresh_requested_.store(true);
 }
 
 void AiUsageWorker::start() noexcept
 {
     if (!enabled()) {
-        ESP_LOGI(TAG, "no keys configured; AI Usage tab hidden");
+        plat::log_i(TAG, "no keys configured; AI Usage tab hidden");
         return;
     }
-    BaseType_t rc = xTaskCreate(task_trampoline, "ai_usage",
-                                TASK_STACK_BYTES, this, 3, nullptr);
-    if (rc != pdPASS) {
-        ESP_LOGE(TAG, "failed to create ai_usage task");
+    if (!plat::task_create("ai_usage", TASK_STACK_BYTES, task_trampoline, this)) {
+        plat::log_e(TAG, "failed to create ai_usage task");
     } else {
-        ESP_LOGI(TAG, "ai_usage task started");
+        plat::log_i(TAG, "ai_usage task started");
     }
 }
 
@@ -656,7 +662,7 @@ static void aiusage_poll_cb(lv_timer_t *t)
     (void)t;
     Snapshot s;
     AiUsageWorker::instance().get_snapshot(&s);
-    int64_t now_ms = esp_timer_get_time() / 1000;
+    int64_t now_ms = plat::millis();
     render_clock();
     render_kimi(s);
     render_minimax(s);
@@ -773,7 +779,7 @@ void register_page_handlers()
     PetPages::instance().set_ai_usage_enabled(true);
     PetPages::instance().register_page(PetPages::Page::AIUsage,
                               build_page, destroy_page);
-    ESP_LOGI(TAG, "AIUsage page registered");
+    plat::log_i(TAG, "AIUsage page registered");
 }
 
 // ---------------------------------------------------------------------------

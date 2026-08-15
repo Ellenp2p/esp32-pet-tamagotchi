@@ -3,6 +3,16 @@
 #include <cstdio>
 #include <ctime>
 
+#if defined(_MSC_VER)
+// MSVC has gmtime_s instead of POSIX gmtime_r.
+static struct tm *gmtime_portable(const time_t *t, struct tm *out)
+{
+    gmtime_s(out, t);
+    return out;
+}
+#define gmtime_r(t, out) gmtime_portable((t), (out))
+#endif
+
 namespace pet {
 namespace clock_util {
 

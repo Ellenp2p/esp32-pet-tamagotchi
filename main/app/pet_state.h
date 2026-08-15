@@ -1,8 +1,6 @@
 #pragma once
 
-#include "esp_err.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
+#include <cstdint>
 
 namespace pet {
 
@@ -150,7 +148,7 @@ private:
 
     bool dirty_ = false;
 
-    TickType_t last_update_tick_ = 0;
+    uint64_t last_update_ms_ = 0;
 };
 
 } // namespace pet

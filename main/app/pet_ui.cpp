@@ -6,14 +6,14 @@
 #include "pet_game_gacha.h"
 #include "pet_frames.h"
 #include "pet_idle_events.h"
-#include "app/ble_pet.h"
 #include "app/pet_ai_usage.h"
 #include "app/ui_main_task.h"
-#include "bsp/bsp_qmi8658.h"
 #include "esp_lvgl_port.h"
-#include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
+#include "plat/plat.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace pet {
 
@@ -161,7 +161,7 @@ void PetUi::update_ui()
     snprintf(line2, sizeof(line2), "F:%d Ha:%d E:%d He:%d",
              s.fullness, s.happiness, s.energy, s.health);
     int coins_disp = s.coins > 9999 ? 9999 : s.coins;
-    snprintf(line3, sizeof(line3), "Coins: %d%s",
+    snprintf(line3, sizeof(line3), "金币: %d%s",
              coins_disp, s.coins > 9999 ? "+" : "");
     lv_label_set_text(self.status_label_, line1);
     lv_label_set_text(self.stats_label_, line2);
@@ -259,9 +259,9 @@ lv_obj_t *PetUi::build_page_status(lv_obj_t *parent)
     lv_obj_invalidate(self.face_img_);
 
     self.status_label_ = lv_label_create(root);
-    lv_obj_set_style_text_font(self.status_label_, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(self.status_label_, &ui_font, 0);
     lv_obj_set_style_text_color(self.status_label_, lv_color_white(), 0);
-    lv_label_set_text(self.status_label_, "Initializing...");
+    lv_label_set_text(self.status_label_, "初始化...");
     lv_obj_align(self.status_label_, LV_ALIGN_TOP_LEFT, 108, 4);
 
     self.wifi_label_ = lv_label_create(root);
@@ -271,15 +271,23 @@ lv_obj_t *PetUi::build_page_status(lv_obj_t *parent)
     lv_obj_align(self.wifi_label_, LV_ALIGN_TOP_RIGHT, -2, 4);
 
     self.stats_label_ = lv_label_create(root);
-    lv_obj_set_style_text_font(self.stats_label_, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(self.stats_label_, &ui_font, 0);
     lv_obj_set_style_text_color(self.stats_label_, lv_color_white(), 0);
     lv_label_set_text(self.stats_label_, "...");
     lv_obj_align(self.stats_label_, LV_ALIGN_TOP_LEFT, 108, 20);
 
+    // Debug: font test
+    {
+        lv_obj_t *test = lv_label_create(root);
+        lv_obj_set_style_text_font(test, &ui_font, 0);
+        lv_obj_set_style_text_color(test, lv_color_hex(0x00FF00), 0);
+        lv_label_set_text(test, "金A");
+        lv_obj_align(test, LV_ALIGN_TOP_LEFT, 4, 170);
+    }
     self.coins_label_ = lv_label_create(root);
-    lv_obj_set_style_text_font(self.coins_label_, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(self.coins_label_, &ui_font, 0);
     lv_obj_set_style_text_color(self.coins_label_, lv_color_hex(0xFFD54F), 0);
-    lv_label_set_text(self.coins_label_, "Coins: 0");
+    lv_label_set_text(self.coins_label_, "金币: 0");
     lv_obj_align(self.coins_label_, LV_ALIGN_TOP_LEFT, 108, 36);
 
     for (int i = 0; i < 4; i++) {
@@ -292,7 +300,7 @@ lv_obj_t *PetUi::build_page_status(lv_obj_t *parent)
 
         lv_obj_t *name = lv_label_create(container);
         lv_label_set_text(name, BAR_NAMES[i]);
-        lv_obj_set_style_text_font(name, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(name, &ui_font, 0);
         lv_obj_set_style_text_color(name, lv_color_white(), 0);
         lv_obj_align(name, LV_ALIGN_LEFT_MID, 4, 0);
 
@@ -310,14 +318,15 @@ lv_obj_t *PetUi::build_page_status(lv_obj_t *parent)
         lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, nullptr);
         lv_obj_t *label = lv_label_create(btn);
         lv_label_set_text(label, text);
+        lv_obj_set_style_text_font(label, &ui_font, 0);
         lv_obj_center(label);
         return btn;
     };
 
-    make_btn("Feed",  LV_ALIGN_BOTTOM_MID, -117, btn_feed_cb);
-    make_btn("Play",  LV_ALIGN_BOTTOM_MID, -39,  btn_play_cb);
-    self.btn_sleep_ = make_btn("Sleep", LV_ALIGN_BOTTOM_MID, 39, btn_sleep_cb);
-    make_btn("Pet",   LV_ALIGN_BOTTOM_MID, 117,  btn_pet_cb);
+    make_btn("喂食", LV_ALIGN_BOTTOM_MID, -117, btn_feed_cb);
+    make_btn("玩耍", LV_ALIGN_BOTTOM_MID, -39,  btn_play_cb);
+    self.btn_sleep_ = make_btn("睡眠", LV_ALIGN_BOTTOM_MID, 39, btn_sleep_cb);
+    make_btn("抚摸", LV_ALIGN_BOTTOM_MID, 117,  btn_pet_cb);
 
     update_ui();
     return root;
@@ -401,9 +410,9 @@ lv_obj_t *PetUi::build_page_games(lv_obj_t *parent)
     lv_obj_set_style_pad_all(gctx->picker, 0, 0);
 
     lv_obj_t *title = lv_label_create(gctx->picker);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(title, &ui_font, 0);
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_label_set_text(title, "Pick a game");
+    lv_label_set_text(title, "选择游戏");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 4);
 
     pet::LifeStage stg = Pet::instance().stage();
@@ -418,7 +427,7 @@ lv_obj_t *PetUi::build_page_games(lv_obj_t *parent)
         lv_obj_set_style_bg_color(card, lv_color_hex(enabled ? color : 0x555555), 0);
 
         lv_obj_t *name = lv_label_create(card);
-        lv_obj_set_style_text_font(name, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(name, &ui_font, 0);
         lv_obj_set_style_text_color(name, lv_color_white(), 0);
         lv_label_set_text(name, label);
         lv_obj_align(name, LV_ALIGN_TOP_MID, 0, 8);
@@ -438,19 +447,20 @@ lv_obj_t *PetUi::build_page_games(lv_obj_t *parent)
     };
 
     bool tomb = (stg == pet::LifeStage::Tombstone);
-    make_card(0, "Whack",    0x1976D2, !tomb,
+    make_card(0, "打地鼠",  0x1976D2, !tomb,
               WhackGame::build,    WhackGame::destroy);
-    make_card(1, "Sequence", 0x388E3C, !tomb && (int)stg >= (int)pet::LifeStage::Child,
+    make_card(1, "顺序点", 0x388E3C, !tomb && (int)stg >= (int)pet::LifeStage::Child,
               SequenceGame::build, SequenceGame::destroy);
-    make_card(2, "Gacha",    0xC62828, !tomb && (int)stg >= (int)pet::LifeStage::Teen,
+    make_card(2, "抽卡",    0xC62828, !tomb && (int)stg >= (int)pet::LifeStage::Teen,
               GachaGame::build,    GachaGame::destroy);
 
     gctx->back_btn = lv_button_create(root);
-    lv_obj_set_size(gctx->back_btn, 56, 22);
-    lv_obj_set_pos(gctx->back_btn, 2, 2);
+    lv_obj_set_size(gctx->back_btn, 90, 34);
+    lv_obj_set_pos(gctx->back_btn, 4, 4);
     lv_obj_set_style_bg_color(gctx->back_btn, lv_color_hex(0x37474F), 0);
     lv_obj_t *bl = lv_label_create(gctx->back_btn);
-    lv_label_set_text(bl, "< Back");
+    lv_obj_set_style_text_font(bl, &ui_font, 0);
+    lv_label_set_text(bl, "< 返回");
     lv_obj_center(bl);
     lv_obj_add_flag(gctx->back_btn, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(gctx->back_btn, on_back_clicked, LV_EVENT_CLICKED, gctx);
@@ -475,9 +485,9 @@ lv_obj_t *PetUi::build_page_shop(lv_obj_t *parent)
     lv_obj_set_style_pad_all(root, 0, 0);
 
     lv_obj_t *title = lv_label_create(root);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(title, &ui_font, 0);
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_label_set_text(title, "Shop");
+    lv_label_set_text(title, "商店");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 4);
 
     struct Item {
@@ -489,12 +499,12 @@ lv_obj_t *PetUi::build_page_shop(lv_obj_t *parent)
         int amount;
     };
     static const Item items[6] = {
-        {"Snack",    "F+10",  8,  {}, [](int a){ Pet::instance().feed_with_amount(a); },   10},
-        {"Meal",     "F+25 E+5",  20, {}, [](int a){ Pet::instance().feed(); }, 0},
-        {"Feast",    "F+40",  35, {}, [](int a){ Pet::instance().feed_with_amount(a); },   40},
-        {"Coffee",   "E+30",  15, {}, [](int a){ Pet::instance().drink_energy(a); },      30},
-        {"Energy+",  "E+60",  28, {}, [](int a){ Pet::instance().drink_energy(a); },      60},
-        {"Medicine", "He+50", 25, {}, [](int a){ Pet::instance().take_medicine(a); },     50},
+        {"零食",    "饱+10",  8,  {}, [](int a){ Pet::instance().feed_with_amount(a); },   10},
+        {"套餐",    "饱+25 精+5",  20, {}, [](int a){ Pet::instance().feed(); }, 0},
+        {"大餐",    "饱+40",  35, {}, [](int a){ Pet::instance().feed_with_amount(a); },   40},
+        {"咖啡",    "精+30",  15, {}, [](int a){ Pet::instance().drink_energy(a); },      30},
+        {"能量饮",  "精+60",  28, {}, [](int a){ Pet::instance().drink_energy(a); },      60},
+        {"药品",    "健+50", 25, {}, [](int a){ Pet::instance().take_medicine(a); },     50},
     };
 
     const int card_w = 100, card_h = 80;
@@ -508,22 +518,22 @@ lv_obj_t *PetUi::build_page_shop(lv_obj_t *parent)
         lv_obj_set_style_bg_color(card, lv_color_hex(0x37474F), 0);
 
         lv_obj_t *name = lv_label_create(card);
-        lv_obj_set_style_text_font(name, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(name, &ui_font, 0);
         lv_obj_set_style_text_color(name, lv_color_white(), 0);
         lv_label_set_text(name, items[i].name);
         lv_obj_align(name, LV_ALIGN_TOP_MID, 0, 6);
 
         lv_obj_t *effect = lv_label_create(card);
-        lv_obj_set_style_text_font(effect, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(effect, &ui_font, 0);
         lv_obj_set_style_text_color(effect, lv_color_hex(0xBBBBBB), 0);
         lv_label_set_text(effect, items[i].effect);
         lv_obj_align(effect, LV_ALIGN_CENTER, 0, 6);
 
         lv_obj_t *price = lv_label_create(card);
-        lv_obj_set_style_text_font(price, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(price, &ui_font, 0);
         lv_obj_set_style_text_color(price, lv_color_hex(0xFFD54F), 0);
         char buf[24];
-        snprintf(buf, sizeof(buf), "%d coins", items[i].price);
+        snprintf(buf, sizeof(buf), "%d金", items[i].price);
         lv_label_set_text(price, buf);
         lv_obj_align(price, LV_ALIGN_BOTTOM_MID, 0, -6);
 
@@ -532,9 +542,9 @@ lv_obj_t *PetUi::build_page_shop(lv_obj_t *parent)
             const Item *it = &items[idx];
             if (Pet::instance().spend_coins(it->price)) {
                 it->apply(it->amount);
-                ESP_LOGI(TAG, "Bought %s", it->name);
+                plat::log_i(TAG, "Bought %s", it->name);
             } else {
-                ESP_LOGW(TAG, "Not enough coins for %s", it->name);
+                plat::log_w(TAG, "Not enough coins for %s", it->name);
             }
         }, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
@@ -551,12 +561,12 @@ void PetUi::refresh_settings_status()
     app::WifiManager::instance().get_status(st);
     const char *state_str = "?";
     switch (st.state) {
-        case app::wifi_conn_state::Idle:        state_str = "Idle";        break;
-        case app::wifi_conn_state::Scanning:    state_str = "Scanning";    break;
-        case app::wifi_conn_state::Connecting:  state_str = "Connecting";  break;
-        case app::wifi_conn_state::Connected:   state_str = "Connected";   break;
-        case app::wifi_conn_state::Failed:      state_str = "Failed";      break;
-        case app::wifi_conn_state::Disconnected: state_str = "Disconnected"; break;
+        case app::wifi_conn_state::Idle:        state_str = "空闲";        break;
+        case app::wifi_conn_state::Scanning:    state_str = "扫描";    break;
+        case app::wifi_conn_state::Connecting:  state_str = "连接中";  break;
+        case app::wifi_conn_state::Connected:   state_str = "已连";   break;
+        case app::wifi_conn_state::Failed:      state_str = "失败";      break;
+        case app::wifi_conn_state::Disconnected: state_str = "断开"; break;
     }
     char buf[96];
     if (st.ssid[0] == 0) {
@@ -717,7 +727,7 @@ void PetUi::on_connect_clicked(lv_event_t *e)
     (void)e;
     auto &self = instance();
     if (!self.settings_.pass_ta) {
-        ESP_LOGW("pet_ui", "Connect: ta is null");
+        plat::log_w(TAG, "Connect: ta is null");
         close_pass_popup();
         return;
     }
@@ -834,7 +844,7 @@ lv_obj_t *PetUi::build_page_settings(lv_obj_t *parent)
     lv_obj_set_style_pad_all(root, 0, 0);
 
     self.settings_.status_label = lv_label_create(root);
-    lv_obj_set_style_text_font(self.settings_.status_label, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(self.settings_.status_label, &ui_font, 0);
     lv_obj_set_style_text_color(self.settings_.status_label, lv_color_white(), 0);
     lv_obj_align(self.settings_.status_label, LV_ALIGN_TOP_LEFT, 4, 2);
     refresh_settings_status();
@@ -847,14 +857,14 @@ lv_obj_t *PetUi::build_page_settings(lv_obj_t *parent)
         lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, nullptr);
         lv_obj_t *lbl = lv_label_create(b);
         lv_label_set_text(lbl, text);
-        lv_obj_set_style_text_font(lbl, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(lbl, &ui_font, 0);
         lv_obj_set_style_text_color(lbl, lv_color_white(), 0);
         lv_obj_center(lbl);
         return b;
     };
-    make_btn("Rescan",      4,  on_rescan_clicked);
-    make_btn("Disconnect", 78,  on_disconnect_clicked);
-    make_btn("Forget",     152, on_forget_clicked);
+    make_btn("扫描",      4,  on_rescan_clicked);
+    make_btn("断开", 78,  on_disconnect_clicked);
+    make_btn("忘记",     152, on_forget_clicked);
 
     self.settings_.list = lv_list_create(root);
     lv_obj_set_size(self.settings_.list, 312, 108);
@@ -870,15 +880,15 @@ lv_obj_t *PetUi::build_page_settings(lv_obj_t *parent)
     lv_obj_set_style_bg_color(self.settings_.lock_btn, lv_color_hex(0xC62828), 0);
     lv_obj_add_event_cb(self.settings_.lock_btn, on_lock_clicked, LV_EVENT_CLICKED, nullptr);
     lv_obj_t *lock_lbl = lv_label_create(self.settings_.lock_btn);
-    lv_label_set_text(lock_lbl, "Lock");
-    lv_obj_set_style_text_font(lock_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(lock_lbl, &ui_font, 0);
+    lv_label_set_text(lock_lbl, "锁定");
     lv_obj_center(lock_lbl);
 
     lv_obj_t *to_hdr = lv_label_create(root);
-    lv_obj_set_style_text_font(to_hdr, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(to_hdr, &ui_font, 0);
     lv_obj_set_style_text_color(to_hdr, lv_color_hex(0x90A4AE), 0);
-    lv_label_set_text(to_hdr, "Auto-off:");
-    lv_obj_set_pos(to_hdr, 84, 176);
+    lv_label_set_text(to_hdr, "自动关闭:");
+    lv_obj_set_pos(to_hdr, 80, 175);
 
     auto make_to_btn = [&](const char *txt, int x, lv_event_cb_t cb) {
         lv_obj_t *b = lv_button_create(root);
@@ -888,16 +898,16 @@ lv_obj_t *PetUi::build_page_settings(lv_obj_t *parent)
         lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, nullptr);
         lv_obj_t *lbl = lv_label_create(b);
         lv_label_set_text(lbl, txt);
-        lv_obj_set_style_text_font(lbl, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(lbl, &ui_font, 0);
         lv_obj_center(lbl);
         return b;
     };
-    self.settings_.to_off_btn  = make_to_btn("Off", 156, on_to_off_clicked);
-    self.settings_.to_2min_btn = make_to_btn("2m",  194, on_to_2min_clicked);
-    self.settings_.to_5min_btn = make_to_btn("5m",  232, on_to_5min_clicked);
+    self.settings_.to_off_btn  = make_to_btn("关", 156, on_to_off_clicked);
+    self.settings_.to_2min_btn = make_to_btn("2分",  194, on_to_2min_clicked);
+    self.settings_.to_5min_btn = make_to_btn("5分",  232, on_to_5min_clicked);
 
     self.settings_.to_label = lv_label_create(root);
-    lv_obj_set_style_text_font(self.settings_.to_label, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(self.settings_.to_label, &ui_font, 0);
     lv_obj_set_style_text_color(self.settings_.to_label, lv_color_white(), 0);
     lv_obj_set_pos(self.settings_.to_label, 274, 176);
     refresh_timeout_label();
@@ -944,7 +954,7 @@ void PetUi::build_ui()
     lv_timer_create(on_update_timer, 500, nullptr);
 }
 
-esp_err_t PetUi::start_ui()
+int PetUi::start_ui()
 {
     app::WifiManager::instance().init();
 
@@ -952,8 +962,8 @@ esp_err_t PetUi::start_ui()
         build_ui();
         lvgl_port_unlock();
     } else {
-        ESP_LOGE(TAG, "Failed to acquire LVGL lock for UI build");
-        return ESP_FAIL;
+        plat::log_e(TAG, "Failed to acquire LVGL lock for UI build");
+        return -1;
     }
 
     Pet::instance().init();
@@ -963,14 +973,14 @@ esp_err_t PetUi::start_ui()
     int streak = PetMeta::instance().record_open_day_and_reward(
         PetMeta::instance().today_epoch_day());
     if (streak >= 1) {
-        ESP_LOGI(TAG, "Daily streak active: %d days, +%d coins",
-                 streak, streak * 10);
+        plat::log_i(TAG, "Daily streak active: %d days, +%d coins",
+                    streak, streak * 10);
     }
 
     PetMainTask::instance().start();
 
-    ESP_LOGI(TAG, "Pet UI started");
-    return ESP_OK;
+    plat::log_i(TAG, "Pet UI started");
+    return 0;
 }
 
 } // namespace pet

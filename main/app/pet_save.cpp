@@ -1,8 +1,7 @@
 #include "pet_save.h"
 #include "pet_state.h"
+#include "plat/plat.h"
 
-#include "nvs_flash.h"
-#include "esp_log.h"
 #include <cstring>
 
 namespace pet {
@@ -12,6 +11,9 @@ static const char *kNamespace = "pet_save";
 static const char *kKeyV1     = "state";
 static const char *kKeyV2     = "state_v2";
 
+#if defined(_MSC_VER)
+#pragma pack(push, 1)
+#endif
 struct Snapshot {
     int32_t fullness;
     int32_t happiness;
@@ -28,7 +30,14 @@ struct Snapshot {
     uint8_t  _pad2;
     int32_t  stage_entered_tick;
     int32_t  last_open_day;
-} __attribute__((packed));
+} 
+#if !defined(_MSC_VER)
+__attribute__((packed))
+#endif
+;
+#if defined(_MSC_VER)
+#pragma pack(pop)
+#endif
 
 static_assert(sizeof(Snapshot) == 41, "Snapshot size changed; update kKeyV2 consumers");
 
@@ -38,17 +47,10 @@ PetSave &PetSave::instance() noexcept
     return s;
 }
 
-esp_err_t PetSave::init() noexcept
+int PetSave::init() noexcept
 {
-    if (open_) return ESP_OK;
-    esp_err_t err = nvs_open(kNamespace, NVS_READWRITE, &handle_);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
-        return err;
-    }
-    open_ = true;
-    ESP_LOGI(TAG, "NVS namespace '%s' ready", kNamespace);
-    return ESP_OK;
+    plat::log_i(TAG, "NVS namespace '%s' ready", kNamespace);
+    return 0;
 }
 
 static void apply_v1(Pet &pet, const Snapshot &s)
@@ -59,69 +61,60 @@ static void apply_v1(Pet &pet, const Snapshot &s)
         0, s.age_ticks, 0);
 }
 
-esp_err_t PetSave::load(Pet &pet) noexcept
+int PetSave::load(Pet &pet) noexcept
 {
-    if (!open_) {
-        esp_err_t err = init();
-        if (err != ESP_OK) return err;
-    }
-
     {
         Snapshot snap;
         size_t size = sizeof(snap);
-        esp_err_t err = nvs_get_blob(handle_, kKeyV2, &snap, &size);
-        if (err == ESP_OK) {
+        plat::KErr err = plat::kv_get_blob(kNamespace, kKeyV2, &snap, &size);
+        if (err == plat::KErr::Ok) {
             if (size == sizeof(snap)) {
                 pet.apply_snapshot(
                     snap.fullness, snap.happiness, snap.energy, snap.health,
                     snap.coins, snap.level, snap.age_ticks, snap.sleeping != 0,
                     snap.stage, snap.stage_entered_tick, snap.last_open_day);
-                ESP_LOGI(TAG, "Loaded v2 snapshot: F=%d Ha=%d E=%d He=%d coins=%d Lv%d age=%ds sleep=%d stage=%d last_open=%d",
-                         snap.fullness, snap.happiness, snap.energy, snap.health,
-                         snap.coins, snap.level, snap.age_ticks, snap.sleeping,
-                         snap.stage, snap.last_open_day);
-                return ESP_OK;
+                plat::log_i(TAG, "Loaded v2 snapshot: F=%d Ha=%d E=%d He=%d coins=%d Lv%d age=%ds sleep=%d stage=%d last_open=%d",
+                            (int)snap.fullness, (int)snap.happiness, (int)snap.energy, (int)snap.health,
+                            (int)snap.coins, (int)snap.level, (int)snap.age_ticks, (int)snap.sleeping,
+                            (int)snap.stage, (int)snap.last_open_day);
+                return 0;
             }
-            ESP_LOGW(TAG, "v2 snapshot size mismatch (%u != %u); trying v1",
-                     size, sizeof(snap));
-        } else if (err != ESP_ERR_NVS_NOT_FOUND) {
-            ESP_LOGE(TAG, "nvs_get_blob(v2) failed: %s", esp_err_to_name(err));
-            return err;
+            plat::log_w(TAG, "v2 snapshot size mismatch (%u != %u); trying v1",
+                        (unsigned)size, (unsigned)sizeof(snap));
+        } else if (err != plat::KErr::NotFound) {
+            plat::log_e(TAG, "kv_get_blob(v2) failed");
+            return -1;
         }
     }
 
     {
         Snapshot snap{};
         size_t size = 29;
-        esp_err_t err = nvs_get_blob(handle_, kKeyV1, &snap, &size);
-        if (err == ESP_ERR_NVS_NOT_FOUND) {
-            ESP_LOGI(TAG, "No saved snapshot; using defaults");
-            return ESP_OK;
+        plat::KErr err = plat::kv_get_blob(kNamespace, kKeyV1, &snap, &size);
+        if (err == plat::KErr::NotFound) {
+            plat::log_i(TAG, "No saved snapshot; using defaults");
+            return 0;
         }
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "nvs_get_blob(v1) failed: %s", esp_err_to_name(err));
-            return err;
+        if (err != plat::KErr::Ok) {
+            plat::log_e(TAG, "kv_get_blob(v1) failed");
+            return -1;
         }
         if (size != 29) {
-            ESP_LOGW(TAG, "v1 snapshot size mismatch (%u != 29); ignoring", size);
-            return ESP_OK;
+            plat::log_w(TAG, "v1 snapshot size mismatch (%u != 29); ignoring", (unsigned)size);
+            return 0;
         }
         apply_v1(pet, snap);
-        ESP_LOGI(TAG, "Loaded v1 snapshot (v0.5.x); migrated: F=%d Ha=%d E=%d He=%d coins=%d Lv%d age=%ds sleep=%d",
-                  snap.fullness, snap.happiness, snap.energy, snap.health,
-                  snap.coins, snap.level, snap.age_ticks, snap.sleeping);
+        plat::log_i(TAG, "Loaded v1 snapshot (v0.5.x); migrated: F=%d Ha=%d E=%d He=%d coins=%d Lv%d age=%ds sleep=%d",
+                    (int)snap.fullness, (int)snap.happiness, (int)snap.energy, (int)snap.health,
+                    (int)snap.coins, (int)snap.level, (int)snap.age_ticks, (int)snap.sleeping);
         return save_if_dirty(pet, true);
     }
 }
 
-esp_err_t PetSave::save_if_dirty(Pet &pet, bool force) noexcept
+int PetSave::save_if_dirty(Pet &pet, bool force) noexcept
 {
-    if (!open_) {
-        esp_err_t err = init();
-        if (err != ESP_OK) return err;
-    }
     if (!force && !pet.is_dirty()) {
-        return ESP_OK;
+        return 0;
     }
 
     State s = pet.get_state();
@@ -140,30 +133,26 @@ esp_err_t PetSave::save_if_dirty(Pet &pet, bool force) noexcept
         .last_open_day    = pet.last_open_day(),
     };
 
-    esp_err_t err = nvs_set_blob(handle_, kKeyV2, &snap, sizeof(snap));
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "nvs_set_blob(v2) failed: %s", esp_err_to_name(err));
-        return err;
+    plat::KErr err = plat::kv_set_blob(kNamespace, kKeyV2, &snap, sizeof(snap));
+    if (err != plat::KErr::Ok) {
+        plat::log_e(TAG, "kv_set_blob(v2) failed");
+        return -1;
     }
-    err = nvs_commit(handle_);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "nvs_commit failed: %s", esp_err_to_name(err));
-        return err;
+    err = plat::kv_commit(kNamespace);
+    if (err != plat::KErr::Ok) {
+        plat::log_e(TAG, "kv_commit failed");
+        return -1;
     }
     pet.clear_dirty();
-    ESP_LOGD(TAG, "Snapshot saved (v2)");
-    return ESP_OK;
+    plat::log_i(TAG, "Snapshot saved (v2)");
+    return 0;
 }
 
-esp_err_t PetSave::clear() noexcept
+int PetSave::clear() noexcept
 {
-    if (!open_) {
-        esp_err_t err = init();
-        if (err != ESP_OK) return err;
-    }
-    nvs_erase_key(handle_, kKeyV1);
-    nvs_erase_key(handle_, kKeyV2);
-    return nvs_commit(handle_);
+    plat::kv_erase(kNamespace, kKeyV1);
+    plat::kv_erase(kNamespace, kKeyV2);
+    return plat::kv_commit(kNamespace) == plat::KErr::Ok ? 0 : -1;
 }
 
 } // namespace pet

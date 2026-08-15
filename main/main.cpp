@@ -13,6 +13,7 @@
 #include "app/pet_ui.h"
 #include "app/pet_ai_usage.h"
 #include "app/screen_power.h"
+#include "app/storage.h"
 
 static const char *TAG = "main";
 
@@ -24,6 +25,9 @@ extern "C" void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+
+    // Mount LittleFS on the storage partition (fonts, game assets, etc.).
+    app::storage_mount();
 
     ESP_LOGI(TAG, "ESP32-S3 Pet starting...");
 

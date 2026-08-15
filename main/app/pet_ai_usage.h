@@ -4,9 +4,10 @@
 #include <stdbool.h>
 #include "lvgl.h"
 
+#include <atomic>
 #include <mutex>
 
-#include "util/HttpClient.h"
+#include "app/util/HttpClient.h"
 
 namespace pet {
 namespace ai_usage {
@@ -83,7 +84,7 @@ private:
     // out under the same lock via get_snapshot().
     std::mutex   mtx_;
     Snapshot     snap_{};
-    TaskHandle_t task_ = nullptr;
+    std::atomic<bool> refresh_requested_{false};
 
     // NVS escape-hatch cache for API keys. Read once at start().
     char         kimi_key_[160]    = {};
